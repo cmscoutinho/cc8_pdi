@@ -7,6 +7,6 @@
  */
 window.PROVA_CONFIG = {
   API_URL:
-    'https://script.google.com/macros/s/AKfycbxBNG2ByIvUdOnsI8cxHyihiMAFx1WL02HeuZs49gfwHhG61vrh-5QZgOiwgtFtzWo-/exec',
+    'https://script.google.com/macros/s/AKfycbykgdQcm3uh_G8xnV6NMVrMNY8ho9d2NWrzbeIxrupIghd9svSDIgsdtLV0hlqLpmlA/exec',
   PYODIDE_URL: 'https://cdn.jsdelivr.net/pyodide/v0.27.7/full/',
 };

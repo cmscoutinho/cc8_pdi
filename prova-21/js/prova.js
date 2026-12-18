@@ -76,17 +76,22 @@ async function paginaInicial(msgErro) {
   const tiposTurma = cfg.tiposTurma || {};
   const desenharTipos = () => {
     const cod = codigo.value.trim().toUpperCase().replace(/\s+/g, '');
-    const especial = !!cod && !tiposTurma[cod] && cfg.temSAE; // código informado pelo professor (ex.: SAE): todos os tipos
-    const lista = tiposTurma[cod] || (especial ? (cfg.todosTipos || cfg.tipos) : cod ? [] : (cfg.tipos || ['A', 'B', 'C']));
+    const especial = !!cod && !tiposTurma[cod] && cfg.temSAE; // código informado pelo professor (SAE): o tipo é fixo
+    const lista = tiposTurma[cod] || (especial ? [] : cod ? [] : (cfg.tipos || ['A', 'B', 'C']));
     if (!lista.includes(tipoEscolhido)) tipoEscolhido = '';
     tipos.innerHTML = '';
-    tipos.style.flexWrap = especial ? 'wrap' : '';
+    if (especial) {
+      tipoEscolhido = '';
+      rotuloTipos.textContent = '';
+      tipos.append(h('div', { class: 'pequeno mudo' }, 'Com este código, o tipo de prova é definido pelo professor e já vem selecionado.'));
+      return;
+    }
     if (!lista.length) { tipos.append(h('div', { class: 'pequeno mudo' }, 'Código não reconhecido. Digite a sua turma (' + Object.keys(tiposTurma).join(' ou ') + ') ou deixe em branco.')); return; }
-    rotuloTipos.textContent = tiposTurma[cod] ? '— tipos da turma ' + cod : especial ? '— o tipo indicado pelo professor' : '— indicado pelo professor';
+    rotuloTipos.textContent = tiposTurma[cod] ? '— tipos da turma ' + cod : '— indicado pelo professor';
     lista.forEach(t => {
       const rot = (cfg.rotulosTipo || {})[t] || t;
       const daTurma = rot.includes('—');
-      const b = h('button', { type: 'button', class: 'tipo-btn' + (t === tipoEscolhido ? ' ativo' : '') + (daTurma ? ' largo' : ''), style: especial ? { flex: daTurma ? '0 0 calc(50% - 5px)' : '0 0 calc(33.33% - 7px)' } : {}, onclick: () => { tipoEscolhido = t; desenharTipos(); } },
+      const b = h('button', { type: 'button', class: 'tipo-btn' + (t === tipoEscolhido ? ' ativo' : '') + (daTurma ? ' largo' : ''), onclick: () => { tipoEscolhido = t; desenharTipos(); } },
         h('small', {}, daTurma ? rot.split('—')[0].trim() : 'Tipo'), daTurma ? rot.split('—').pop().trim() : t);
       tipos.append(b);
     });
@@ -144,14 +149,17 @@ async function paginaInicial(msgErro) {
     else faixa.textContent = '⛔ O prazo da prova terminou. Somente provas com extensão autorizada podem retomar a prova.';
     const codEsp = codigo.value.trim().toUpperCase().replace(/\s+/g, '');
     const especial = !!codEsp && !tiposTurma[codEsp] && cfg.temSAE;
+    if (iniciando) return; // o pedido de início está em andamento: o botão continua bloqueado
     btnIniciar.disabled = est === 'antes' || est === 'nao_configurada';
     btnIniciar.textContent = especial ? '▶ Iniciar prova' : est === 'encerrada' ? '↻ Retomar (somente com extensão autorizada)' : '▶ Iniciar prova em tela cheia';
   }
+  let iniciando = false;
   clearInterval(relogioLanding);
   atualizarFaixa();
   relogioLanding = setInterval(atualizarFaixa, 1000);
 
   async function iniciar() {
+    if (iniciando) return; // evita um segundo pedido enquanto o primeiro está em andamento
     erro.classList.add('oculto');
     const cod = codigo.value.trim();
     const integrantes = membros.map(m => ({ nome: m.nome.value.trim(), matricula: m.mat.value.trim() }));
@@ -160,17 +168,24 @@ async function paginaInicial(msgErro) {
     const vazio = integrantes.findIndex(x => !x.nome || !x.matricula);
     if (vazio >= 0) return falha(integrantes.length === 1 ? 'Preencha nome completo e matrícula.' : 'Preencha nome completo e matrícula do ' + (vazio + 1) + 'º integrante (ou remova o campo).');
     if (integrantes.some(x => !/^\d{4,}$/.test(x.matricula.replace(/\D/g, '')))) return falha('Matrícula inválida: use apenas números.');
-    if (!tipoEscolhido) return falha(cod ? 'Selecione um dos tipos de prova da sua turma.' : 'Selecione o tipo de prova (A, B ou C) indicado pelo professor.');
+    const codN = cod.toUpperCase().replace(/\s+/g, '');
+    const especial = !!codN && !tiposTurma[codN] && cfg.temSAE;
+    if (!tipoEscolhido && !especial) return falha(cod ? 'Selecione um dos tipos de prova da sua turma.' : 'Selecione o tipo de prova (A, B ou C) indicado pelo professor.');
     if (!chkConc.checked) return falha('Confirme que leu as instruções.');
-    const pedidoTelaCheia = entrarTelaCheia(); // precisa ser chamado dentro do clique
+    iniciando = true;
+    const pedidoTelaCheia = especial ? Promise.resolve() : entrarTelaCheia(); // precisa ser chamado dentro do clique
     btnIniciar.disabled = true; btnIniciar.textContent = 'Preparando a prova…';
+    const esconder = mostrarCarregando('A prova já vai começar');
     try {
       const s = await api('iniciar', dados, { tentativas: 2 });
       await pedidoTelaCheia;
       if (s.sae) sairTelaCheia(); // prova SAE: tela cheia não é obrigatória
       clearInterval(relogioLanding);
       abrirProva(s);
+      esconder();
     } catch (e) {
+      esconder();
+      iniciando = false;
       sairTelaCheia();
       falha(e.message);
       btnIniciar.disabled = false; atualizarFaixa();
@@ -179,19 +194,48 @@ async function paginaInicial(msgErro) {
 }
 
 async function retomar(local) {
+  if (document.querySelector('.carregando-prova')) return; // já está retomando
+  const esconder = mostrarCarregando(local.entregue ? 'Abrindo o comprovante' : 'Retomando a prova');
   const pedido = local.entregue || local.sae ? Promise.resolve() : entrarTelaCheia();
   try {
     const s = await api('retomar', { tentativaId: local.tentativaId, token: local.token }, { tentativas: 2 });
     await pedido;
     clearInterval(relogioLanding);
-    if (s.status !== 'em_andamento') { sairTelaCheia(); telaFinal(s, { codigo: s.codigo, entregueEm: null }); return; }
+    if (s.status !== 'em_andamento') { esconder(); sairTelaCheia(); telaFinal(s, { codigo: s.codigo, entregueEm: null }); return; }
     if (s.sae) sairTelaCheia();
     abrirProva(s);
+    esconder();
   } catch (e) {
+    esconder();
     sairTelaCheia();
     if (e.codigo === 'SESSAO_SUBSTITUIDA' || e.codigo === 'NAO_ENCONTRADA') localStorage.removeItem(CHAVE_SESSAO);
     paginaInicial(e.message);
   }
+}
+
+/** Roda de carregamento por cima da página enquanto a prova inicia. */
+function mostrarCarregando(titulo) {
+  if (!document.getElementById('carregando-estilo')) {
+    const st = document.createElement('style');
+    st.id = 'carregando-estilo';
+    st.textContent = `
+.carregando-prova { position: fixed; inset: 0; z-index: 9500; display: grid; place-items: center; background: rgba(20, 23, 52, .72); padding: 20px; }
+.carregando-caixa { background: #fff; color: #1c2030; border-radius: 14px; padding: 26px 30px; max-width: 380px; text-align: center; box-shadow: 0 14px 40px rgba(0,0,0,.3); }
+.carregando-roda { width: 46px; height: 46px; margin: 0 auto 14px; border-radius: 50%; border: 5px solid #e2e5ef; border-top-color: #1f2a6b; animation: carregando-gira .8s linear infinite; }
+.carregando-caixa h3 { margin: 0 0 6px; font-size: 1.15rem; color: #1f2a6b; }
+.carregando-caixa p { margin: 0; font-size: .95rem; line-height: 1.45; color: #3a4060; }
+@keyframes carregando-gira { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .carregando-roda { animation-duration: 2.4s; } }
+`;
+    document.head.append(st);
+  }
+  const el = h('div', { class: 'carregando-prova', role: 'alertdialog', 'aria-live': 'assertive', 'aria-label': titulo },
+    h('div', { class: 'carregando-caixa' },
+      h('div', { class: 'carregando-roda', 'aria-hidden': 'true' }),
+      h('h3', {}, titulo),
+      h('p', {}, h('b', {}, 'Não clique de novo no botão.'), ' Aguarde: a prova abre sozinha em alguns segundos.')));
+  document.body.append(el);
+  return () => el.remove();
 }
 
 /* ============================================================
@@ -201,6 +245,7 @@ async function retomar(local) {
 const P = {};
 
 function abrirProva(s) {
+  if (P.sessao && !P.encerrada) return; // a prova já está aberta nesta página
   Object.assign(P, {
     sessao: s, questoes: s.questoes, respostas: s.respostas || {}, atual: 0, pendentes: new Map(), versao: 0,
     salvando: false, ultimoSalvo: Date.now(), nEventos: s.nEventos || 0, prazo: s.prazo, encerrada: false, filaEventos: [], avisos: {}
@@ -477,6 +522,14 @@ async function salvar() {
 }
 
 function tratarErroFatal(e) {
+  if (e.codigo === 'SESSAO_SUBSTITUIDA' && !e.confirmado) {
+    if (P.conferindoSessao) return true;
+    P.conferindoSessao = true;
+    api('ping', cred(), { tentativas: 2, timeout: 20000 })
+      .catch(err => { if (err.codigo === 'SESSAO_SUBSTITUIDA') { err.confirmado = true; tratarErroFatal(err); } })
+      .finally(() => { P.conferindoSessao = false; });
+    return true;
+  }
   if (e.codigo === 'SESSAO_SUBSTITUIDA') {
     P.encerrada = true;
     encerrarTimers();
@@ -585,7 +638,7 @@ async function entregar(auto) {
       window.removeEventListener('pagehide', aoSairDaPagina);
       telaFinal(P.sessao, { codigo: r.codigo, entregueEm: r.entregueEm, logo, respostas: P.respostas, nEventos: P.nEventos });
     } catch (e) {
-      if (e.codigo === 'SESSAO_SUBSTITUIDA') { tratarErroFatal(e); return; }
+      if (e.codigo === 'SESSAO_SUBSTITUIDA') { e.confirmado = true; tratarErroFatal(e); return; }
       msg.innerHTML = '';
       msg.append('Não foi possível enviar (' + e.message + '). Nova tentativa automática em 10 s. ', h('br'), h('br'),
         h('button', { class: 'btn', onclick: () => { clearTimeout(P.retentar); enviar(); } }, 'Tentar agora'), ' ',

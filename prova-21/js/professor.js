@@ -363,7 +363,14 @@ async function abaConfig(el) {
         h('button', { class: 'btn', onclick: salvar }, '💾 Salvar configuração')),
       h('div', { class: 'cartao' }, h('h3', {}, '♿ Código SAE'),
         campo('codigoSAE', 'Código SAE', 'text', 'quem digitar este código no campo “Código” da página inicial faz a prova sem limite de tempo (padrão: SAE)'),
-        h('p', { class: 'pequeno mudo' }, 'Com o código SAE, o aluno escolhe o tipo de prova que você indicar (A, B, C ou um tipo de turma) e faz as mesmas questões desse tipo. A prova é individual, não tem cronômetro, não exige tela cheia e não registra ocorrências. Pode começar a qualquer momento depois da abertura, inclusive depois do horário máximo. Na lista de provas, ela aparece com a marca SAE. As provas que já existem não mudam.'),
+        (() => {
+          const sel = h('select');
+          Object.keys(cfg.rotulosTipo || {}).forEach(t => sel.append(h('option', { value: t }, cfg.rotulosTipo[t])));
+          sel.value = cfg.tipoSAE || 'A';
+          campos.tipoSAE = sel;
+          return h('label', { class: 'campo' }, 'Tipo de prova do SAE', h('span', { class: 'dica' }, ' — carregado automaticamente para quem usa o código SAE'), sel);
+        })(),
+        h('p', { class: 'pequeno mudo' }, 'Com o código SAE, as opções de tipo somem da página inicial e o aluno recebe o tipo escolhido acima, com as mesmas questões desse tipo. A prova é individual, não tem cronômetro, não exige tela cheia e não registra ocorrências. Pode começar a qualquer momento depois da abertura, inclusive depois do horário máximo. Na lista de provas, ela aparece com a marca SAE. As provas que já existem não mudam.'),
         h('button', { class: 'btn', onclick: salvar }, '💾 Salvar configuração'))),
     h('div', {},
       h('div', { class: 'cartao' }, h('h3', {}, 'Identificação e instruções'),
