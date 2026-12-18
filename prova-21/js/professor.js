@@ -18,7 +18,7 @@ const ROT_STATUS = { em_andamento: ['Em andamento', 'andamento'], entregue: ['En
 const ROT_EVENTO = { saiu_tela_cheia: 'tela cheia', aba_oculta: 'aba/minimizar', perdeu_foco: 'foco', retomada: 'retomada', recarregou: 'recarga' };
 
 const selo = status => { const r = ROT_STATUS[status] || [status, 'cinza']; return h('span', { class: 'selo ' + r[1] }, r[0]); };
-const seloTipo = x => h('span', { class: 'selo ' + (x.turma ? 'expirada' : 'andamento') }, x.rotuloTipo || x.tipo);
+const seloTipo = x => h('span', {}, h('span', { class: 'selo ' + (x.turma ? 'expirada' : 'andamento') }, x.rotuloTipo || x.tipo), x.sae ? h('span', { class: 'selo vermelho', style: { marginLeft: '4px' }, title: 'Aberta com o código SAE: sem limite de tempo e sem registro de ocorrências' }, 'SAE') : null);
 
 /* ---------------- Testes das questões de código (Python no navegador do professor) ---------------- */
 let pyProf = null, apoioPy = null;
@@ -360,6 +360,10 @@ async function abaConfig(el) {
         campo('maxIntegrantes', 'Máximo de integrantes por prova', 'number', '1 = só individual; 2 = até dupla; 3 = até trio…'),
         h('p', { class: 'pequeno mudo' }, 'O aluno pode fazer sozinho ou adicionar colegas na página inicial; colegas atrasados podem ser adicionados durante a prova (botão “👥 Integrantes”).'),
         h('p', { class: 'pequeno mudo' }, 'Tipos A, B e C: escolhidos na página inicial sem código. Digitando a turma no campo “Código”, aparecem os tipos da turma: CC8MA → CC8MA-1 e CC8MA-2; CC8NA → CC8NA-1 e CC8NA-2. Todos têm a mesma estrutura (2 objetivas, 3 interativas e 1 implementação em Python; 4,0 pontos).'),
+        h('button', { class: 'btn', onclick: salvar }, '💾 Salvar configuração')),
+      h('div', { class: 'cartao' }, h('h3', {}, '♿ Código SAE'),
+        campo('codigoSAE', 'Código SAE', 'text', 'quem digitar este código no campo “Código” da página inicial faz a prova sem limite de tempo (padrão: SAE)'),
+        h('p', { class: 'pequeno mudo' }, 'Com o código SAE, o aluno escolhe o tipo de prova que você indicar (A, B, C ou um tipo de turma) e faz as mesmas questões desse tipo. A prova é individual, não tem cronômetro, não exige tela cheia e não registra ocorrências. Pode começar a qualquer momento depois da abertura, inclusive depois do horário máximo. Na lista de provas, ela aparece com a marca SAE. As provas que já existem não mudam.'),
         h('button', { class: 'btn', onclick: salvar }, '💾 Salvar configuração'))),
     h('div', {},
       h('div', { class: 'cartao' }, h('h3', {}, 'Identificação e instruções'),

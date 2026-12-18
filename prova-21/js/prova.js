@@ -76,19 +76,22 @@ async function paginaInicial(msgErro) {
   const tiposTurma = cfg.tiposTurma || {};
   const desenharTipos = () => {
     const cod = codigo.value.trim().toUpperCase().replace(/\s+/g, '');
-    const lista = tiposTurma[cod] || (cod ? [] : (cfg.tipos || ['A', 'B', 'C']));
+    const especial = !!cod && !tiposTurma[cod] && cfg.temSAE; // código informado pelo professor (ex.: SAE): todos os tipos
+    const lista = tiposTurma[cod] || (especial ? (cfg.todosTipos || cfg.tipos) : cod ? [] : (cfg.tipos || ['A', 'B', 'C']));
     if (!lista.includes(tipoEscolhido)) tipoEscolhido = '';
     tipos.innerHTML = '';
+    tipos.style.flexWrap = especial ? 'wrap' : '';
     if (!lista.length) { tipos.append(h('div', { class: 'pequeno mudo' }, 'Código não reconhecido. Digite a sua turma (' + Object.keys(tiposTurma).join(' ou ') + ') ou deixe em branco.')); return; }
-    rotuloTipos.textContent = tiposTurma[cod] ? '— tipos da turma ' + cod : '— indicado pelo professor';
+    rotuloTipos.textContent = tiposTurma[cod] ? '— tipos da turma ' + cod : especial ? '— o tipo indicado pelo professor' : '— indicado pelo professor';
     lista.forEach(t => {
       const rot = (cfg.rotulosTipo || {})[t] || t;
-      const b = h('button', { type: 'button', class: 'tipo-btn' + (t === tipoEscolhido ? ' ativo' : '') + (tiposTurma[cod] ? ' largo' : ''), onclick: () => { tipoEscolhido = t; desenharTipos(); } },
-        h('small', {}, tiposTurma[cod] ? cod : 'Tipo'), tiposTurma[cod] ? rot.split('—').pop().trim() : t);
+      const daTurma = rot.includes('—');
+      const b = h('button', { type: 'button', class: 'tipo-btn' + (t === tipoEscolhido ? ' ativo' : '') + (daTurma ? ' largo' : ''), style: especial ? { flex: daTurma ? '0 0 calc(50% - 5px)' : '0 0 calc(33.33% - 7px)' } : {}, onclick: () => { tipoEscolhido = t; desenharTipos(); } },
+        h('small', {}, daTurma ? rot.split('—')[0].trim() : 'Tipo'), daTurma ? rot.split('—').pop().trim() : t);
       tipos.append(b);
     });
   };
-  codigo.addEventListener('input', desenharTipos);
+  codigo.addEventListener('input', () => { desenharTipos(); atualizarFaixa(); });
   desenharTipos();
   const blocoTipo = h('div', { class: 'campo' }, h('div', { class: 'rotulo-campo' }, 'Tipo de prova ', rotuloTipos), tipos);
   const chkConc = h('input', { type: 'checkbox' });
@@ -139,8 +142,10 @@ async function paginaInicial(msgErro) {
     else if (est === 'antes') { faixa.innerHTML = ''; faixa.append('⏳ A prova abre em ', h('span', { class: 'contagem' }, fmtDuracao(cfg.inicio - agora)), ' (às ' + fmtHora(cfg.inicio) + ').'); }
     else if (est === 'aberta') faixa.textContent = '✅ Prova aberta. Acesso permitido até ' + fmtDataHora(cfg.fim) + '.';
     else faixa.textContent = '⛔ O prazo da prova terminou. Somente provas com extensão autorizada podem retomar a prova.';
+    const codEsp = codigo.value.trim().toUpperCase().replace(/\s+/g, '');
+    const especial = !!codEsp && !tiposTurma[codEsp] && cfg.temSAE;
     btnIniciar.disabled = est === 'antes' || est === 'nao_configurada';
-    btnIniciar.textContent = est === 'encerrada' ? '↻ Retomar (somente com extensão autorizada)' : '▶ Iniciar prova em tela cheia';
+    btnIniciar.textContent = especial ? '▶ Iniciar prova' : est === 'encerrada' ? '↻ Retomar (somente com extensão autorizada)' : '▶ Iniciar prova em tela cheia';
   }
   clearInterval(relogioLanding);
   atualizarFaixa();
@@ -162,6 +167,7 @@ async function paginaInicial(msgErro) {
     try {
       const s = await api('iniciar', dados, { tentativas: 2 });
       await pedidoTelaCheia;
+      if (s.sae) sairTelaCheia(); // prova SAE: tela cheia não é obrigatória
       clearInterval(relogioLanding);
       abrirProva(s);
     } catch (e) {
@@ -173,12 +179,13 @@ async function paginaInicial(msgErro) {
 }
 
 async function retomar(local) {
-  const pedido = local.entregue ? Promise.resolve() : entrarTelaCheia();
+  const pedido = local.entregue || local.sae ? Promise.resolve() : entrarTelaCheia();
   try {
     const s = await api('retomar', { tentativaId: local.tentativaId, token: local.token }, { tentativas: 2 });
     await pedido;
     clearInterval(relogioLanding);
     if (s.status !== 'em_andamento') { sairTelaCheia(); telaFinal(s, { codigo: s.codigo, entregueEm: null }); return; }
+    if (s.sae) sairTelaCheia();
     abrirProva(s);
   } catch (e) {
     sairTelaCheia();
@@ -211,13 +218,15 @@ function abrirProva(s) {
   montarLayout();
   irPara(0);
 
-  P.monitor = criarMonitor({
-    aoIniciarAusencia: tipo => { if (tipo === 'saiu_tela_cheia') mostrarBloqueioTelaCheia(true); },
-    aoFinalizarAusencia: (tipo, dur) => registrarEvento(tipo, dur),
-    aoMudarTelaCheia: em => mostrarBloqueioTelaCheia(!em)
-  });
-  P.monitor.iniciar();
-  if (document.fullscreenEnabled === false) registrarEvento('tela_cheia_indisponivel', 0, true);
+  if (!s.sae) { // prova SAE: sem tela cheia obrigatória e sem registro de ocorrências
+    P.monitor = criarMonitor({
+      aoIniciarAusencia: tipo => { if (tipo === 'saiu_tela_cheia') mostrarBloqueioTelaCheia(true); },
+      aoFinalizarAusencia: (tipo, dur) => registrarEvento(tipo, dur),
+      aoMudarTelaCheia: em => mostrarBloqueioTelaCheia(!em)
+    });
+    P.monitor.iniciar();
+    if (document.fullscreenEnabled === false) registrarEvento('tela_cheia_indisponivel', 0, true);
+  }
 
   P.timer = setInterval(tique, 1000);
   P.timerSalvar = setInterval(() => { if (P.pendentes.size && Date.now() - P.ultimoSalvo >= INTERVALO_SALVAR) salvar(); }, 5000);
@@ -264,7 +273,7 @@ function desenharGrupo() {
   const s = P.sessao;
   P.el.grupo.innerHTML = '';
   P.el.grupo.append(h('b', {}, (s.nomes || []).join(' · ')), h('br'), ((s.matriculas || []).length > 1 ? 'Matrículas ' : 'Matrícula ') + (s.matriculas || []).join(' / ') + ' · ', h('b', {}, s.rotuloTipo || s.tipo));
-  gravarSessaoLocal({ tentativaId: s.tentativaId, token: s.token, dupla: nomesDupla(s), rotuloTipo: s.rotuloTipo });
+  gravarSessaoLocal({ tentativaId: s.tentativaId, token: s.token, dupla: nomesDupla(s), rotuloTipo: s.rotuloTipo, sae: !!s.sae });
 }
 
 /* ---------- Integrantes: adicionar colega atrasado (ou remover) durante a prova ---------- */
@@ -352,6 +361,7 @@ function mostrarBloqueioTelaCheia(sim) {
 }
 
 function atualizarOcorrencias() {
+  if (P.sessao && P.sessao.sae) { P.el.ocorr.style.display = 'none'; return; }
   P.el.ocorr.textContent = P.nEventos ? `⚠ ${P.nEventos} ocorrência(s) registrada(s)` : 'Nenhuma ocorrência';
   P.el.ocorr.classList.toggle('tem', P.nEventos > 0);
 }
@@ -512,8 +522,8 @@ async function enviarFilaEventos() {
 }
 
 function aoSairDaPagina() {
-  if (P.encerrada || !P.monitor) return;
-  P.monitor.pendentes().forEach(p => apiBeacon('evento', Object.assign(cred(), { tipo: p.tipo, duracaoMs: p.duracaoMs, detalhe: 'página fechada durante a ocorrência' })));
+  if (P.encerrada) return;
+  if (P.monitor) P.monitor.pendentes().forEach(p => apiBeacon('evento', Object.assign(cred(), { tipo: p.tipo, duracaoMs: p.duracaoMs, detalhe: 'página fechada durante a ocorrência' })));
   P.filaEventos.forEach(ev => apiBeacon('evento', ev));
   backupLocal();
   if (P.pendentes.size) apiBeacon('salvar', Object.assign(cred(), { respostas: pacotePendentes().r }));
@@ -522,6 +532,7 @@ function aoSairDaPagina() {
 /* ---------- Tempo ---------- */
 
 function tique() {
+  if (P.sessao && P.sessao.sae && !P.encerrada) { P.el.relogio.textContent = 'Tempo livre'; P.el.relogio.title = 'Prova SAE: sem limite de tempo'; return; }
   if (P.encerrada || P.prazo === null || P.prazo === undefined) return;
   const rest = P.prazo - agoraServidor();
   P.el.relogio.textContent = fmtDuracao(rest);
